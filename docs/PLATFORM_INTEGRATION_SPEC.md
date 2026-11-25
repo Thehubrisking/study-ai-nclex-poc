@@ -1,6 +1,7 @@
 # StudyAI Platform & Backend Handoff Specification — 3D Clinical Judgment Simulation (`v3.2`)
 
 - **Prepared For:** Oluwaseun Adeyo (Backend & Platform Engineering)
+- **Live Vercel Production URL:** `https://study-ai-nclex-poc.vercel.app`
 - **Repository:** `https://github.com/Thehubrisking/study-ai-nclex-poc.git` (`main`)
 - **Active Scenario ID:** `nclex_poc_laparotomy_v3` (*Post-Exploratory Laparotomy Deterioration: Opioid Respiratory Depression & Postoperative Hemorrhage*)
 - **Frontend Stack:** Next.js 14 (`frontend/`), React Three Fiber / Three.js WebGL, CORS-enabled Next.js Serverless API routes (`frontend/app/api/*`)
@@ -8,16 +9,16 @@
 
 ---
 
-## 1. API Endpoints Summary
+## 1. Live Production Endpoints Summary (`https://study-ai-nclex-poc.vercel.app`)
 
-Let `<SIM_BASE_URL>` be the deployed Next.js simulation origin (e.g., `https://sim.studyai.pro` or `http://localhost:3000`) — or `http://localhost:8000` when running the standalone FastAPI engine (`backend-mock/main.py`). **Both services expose the exact same endpoints and JSON contracts:**
+The simulation is deployed on Vercel at **`https://study-ai-nclex-poc.vercel.app`** (or `http://localhost:8000` when running the standalone FastAPI engine `backend-mock/main.py`). **Both services expose the exact same endpoints and JSON contracts:**
 
-| Method & Endpoint | Description | Consumer |
+| Method & Live URL | Description | Consumer |
 |---|---|---|
-| `GET /api/health` | Liveness & active scenario version probe (`{ status: "ok", service, version, scenario_id }`). | Load balancer / CI / StudyAI Backend |
-| `GET /api/scenario` | Returns the authoritative `scenario_hypoxia.json` config, 7 bedside stations, 3 in-station NCLEX cue checks, 3 exit escalation questions, clinical trap penalties, and RN-vetted answer keys/rationales. | StudyAI Backend (DB sync / CMS ingestion) |
-| `GET /api/evaluate` | Evaluation engine health check (`200 OK` + CORS preflight `OPTIONS 204`). | StudyAI Backend / Uptime check |
-| `POST /api/evaluate` | Stateless scoring endpoint. Accepts `TelemetryPayload` and returns `EvaluationResult` across StudyAI's 4 diagnostic domains (`0–100`), 8 NCLEX Client-Needs categories, NCJMM layers, chronological `decision_tree`, and `adaptive_followup_question`. | 3D Client (`telemetryEmitter.js`) or StudyAI Backend |
+| `GET https://study-ai-nclex-poc.vercel.app/api/health` | Liveness & active scenario version probe (`{ status: "ok", service, version, scenario_id }`). | Load balancer / CI / StudyAI Backend |
+| `GET https://study-ai-nclex-poc.vercel.app/api/scenario` | Returns the authoritative `scenario_hypoxia.json` config, 7 bedside stations, 3 in-station NCLEX cue checks, 3 exit escalation questions, clinical trap penalties, and RN-vetted answer keys/rationales. | StudyAI Backend (DB sync / CMS ingestion) |
+| `GET https://study-ai-nclex-poc.vercel.app/api/evaluate` | Evaluation engine health check (`200 OK` + CORS preflight `OPTIONS 204`). | StudyAI Backend / Uptime check |
+| `POST https://study-ai-nclex-poc.vercel.app/api/evaluate` | Stateless scoring endpoint. Accepts `TelemetryPayload` and returns `EvaluationResult` across StudyAI's 4 diagnostic domains (`0–100`), 8 NCLEX Client-Needs categories, NCJMM layers, chronological `decision_tree`, and `adaptive_followup_question`. | 3D Client (`telemetryEmitter.js`) or StudyAI Backend |
 | `POST <callback_url>` *(Outbound Webhook)* | When `callback_url` is supplied via query param or `NEXT_PUBLIC_PLATFORM_CALLBACK_URL`, the client automatically `POST`s `{ payload, evaluation }` upon completion. | StudyAI Backend |
 
 > **Candidate UI Cleanliness Note:** All developer/PoC debug overlays (including the `Raw JSON telemetry` tab, raw JSON `<pre>` dumps, header FPS counters, and internal physiological event strings in the dock) are hidden from students. Raw structured telemetry is transmitted strictly over the API/webhook/`postMessage` channels below.
@@ -26,10 +27,10 @@ Let `<SIM_BASE_URL>` be the deployed Next.js simulation origin (e.g., `https://s
 
 ## 2. Launching the 3D Simulation from StudyAI (`GET /`)
 
-Redirect the student to the simulation URL or embed it inside an `<iframe allow="autoplay; fullscreen">`:
+Redirect the student to the live Vercel simulation URL or embed it inside an `<iframe allow="autoplay; fullscreen">`:
 
 ```text
-https://<SIM_BASE_URL>/?autostart=1&session_id=sess_99281&student_id=usr_4410&student_name=Chidinma%20Okafor&callback_url=https%3A%2F%2Fapi.studyai.pro%2Fv1%2Fassessments%2F3d-complete&return_url=https%3A%2F%2Fapp.studyai.pro%2Fdashboard
+https://study-ai-nclex-poc.vercel.app/?autostart=1&session_id=sess_99281&student_id=usr_4410&student_name=Chidinma%20Okafor&callback_url=https%3A%2F%2Fapi.studyai.pro%2Fv1%2Fassessments%2F3d-complete&return_url=https%3A%2F%2Fapp.studyai.pro%2Fdashboard
 ```
 
 ### Supported Launch Query Parameters
@@ -309,13 +310,13 @@ Ensure CDN / static hosting serves `frontend/public/` with standard `Accept-Rang
 
 ```bash
 # 1. Health probe
-curl -s http://localhost:3000/api/health
+curl -s https://study-ai-nclex-poc.vercel.app/api/health
 
 # 2. Fetch scenario + RN answer key
-curl -s http://localhost:3000/api/scenario
+curl -s https://study-ai-nclex-poc.vercel.app/api/scenario
 
 # 3. Score a minimal test submission
-curl -s -X POST http://localhost:3000/api/evaluate \
+curl -s -X POST https://study-ai-nclex-poc.vercel.app/api/evaluate \
   -H "Content-Type: application/json" \
   -d '{
     "session_id": "smoke_test_01",
