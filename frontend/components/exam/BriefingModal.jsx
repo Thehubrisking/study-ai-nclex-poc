@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Keyboard } from 'lucide-react';
+import { Keyboard, Sparkles } from 'lucide-react';
 import { formatClock } from '../../lib/examEngine';
 import useViewport from '../../lib/useViewport';
 
@@ -391,7 +391,14 @@ export function StudyAiAppShell({
 /**
  * Entry Assessment Intro Screen — Matches Figma node 35:895 ("Entry assessment intro")
  */
-export default function BriefingModal({ scenario, studentName, onBegin }) {
+export default function BriefingModal({
+  scenario,
+  studentName,
+  tutorialSeen = false,
+  onBegin,
+  onStartTutorial,
+  onSkipTutorialAndBegin,
+}) {
   const ex = scenario.exam_config;
   const b = ex.briefing;
   const p = scenario.patient;
@@ -584,7 +591,7 @@ export default function BriefingModal({ scenario, studentName, onBegin }) {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '18px',
+              gap: '14px',
               flexWrap: 'wrap',
               marginTop: '2px',
             }}
@@ -613,8 +620,56 @@ export default function BriefingModal({ scenario, studentName, onBegin }) {
             >
               Start scenario
             </button>
-            <span style={{ fontSize: '13.5px', color: '#8a948a' }}>
-              The clock starts when the scenario opens.
+
+            {tutorialSeen ? (
+              onStartTutorial && (
+                <button
+                  type="button"
+                  onClick={onStartTutorial}
+                  style={{
+                    height: '46px',
+                    padding: '0 20px',
+                    borderRadius: '23px',
+                    background: '#f4f8ef',
+                    color: '#1e4a38',
+                    border: '1.5px solid #cfe0c3',
+                    fontSize: '14px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                  }}
+                >
+                  <Sparkles size={15} /> Interactive tutorial (30s)
+                </button>
+              )
+            ) : (
+              onSkipTutorialAndBegin && (
+                <button
+                  type="button"
+                  onClick={onSkipTutorialAndBegin}
+                  style={{
+                    height: '42px',
+                    padding: '0 18px',
+                    borderRadius: '21px',
+                    background: 'transparent',
+                    color: '#475045',
+                    border: '1px solid #dce2d7',
+                    fontSize: '13.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Skip tutorial &amp; start clock
+                </button>
+              )
+            )}
+
+            <span style={{ fontSize: '13px', color: '#6b746a', width: '100%' }}>
+              {tutorialSeen
+                ? 'The 05:00 clock starts when the scenario opens (and pauses while walking).'
+                : 'First visit opens a 30-second hands-on 3D walkthrough before the 05:00 clock begins.'}
             </span>
           </div>
 

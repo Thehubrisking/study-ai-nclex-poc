@@ -28,6 +28,7 @@ import {
   buildWristbandArtifactGroup,
 } from './exam/WristbandArtifactInspector';
 import { buildOxygenApparatusGroup } from '../lib/oxygenMask3D';
+import { TUTORIAL_STATION_GUIDES, TUTORIAL_SAMPLE_PATIENT } from './exam/TutorialCoachOverlay';
 import {
   NAV,
   registerObstacle,
@@ -1222,7 +1223,75 @@ const HotspotContext = React.createContext({
   labels: {},
   inspected: [],
   visible: true,
+  tutorialMode: false,
+  highlightId: null,
+  onHover: null,
 });
+
+function TutorialPinTooltip({ stationId, visible }) {
+  if (!visible) return null;
+  const guide = TUTORIAL_STATION_GUIDES[stationId];
+  if (!guide) return null;
+  const placeBelow =
+    stationId === 'bedside_monitor' ||
+    stationId === 'iv_pump' ||
+    stationId === 'wall_oxygen';
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        ...(placeBelow ? { top: 'calc(100% + 10px)' } : { bottom: 'calc(100% + 10px)' }),
+        left: '50%',
+        transform: 'translateX(-50%)',
+        width: '226px',
+        padding: '10px 12px',
+        borderRadius: '14px',
+        background: 'rgba(10, 20, 16, 0.97)',
+        border: '1.5px solid #cde8a2',
+        boxShadow: '0 16px 36px rgba(0, 0, 0, 0.58)',
+        pointerEvents: 'none',
+        textAlign: 'left',
+        zIndex: 60,
+      }}
+    >
+      <div
+        style={{
+          fontSize: '9.5px',
+          fontWeight: 800,
+          letterSpacing: '0.06em',
+          color: '#cde8a2',
+          textTransform: 'uppercase',
+        }}
+      >
+        {guide.badge}
+      </div>
+      <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#ffffff', marginTop: '2px' }}>
+        {guide.title}
+      </div>
+      <div
+        style={{
+          fontSize: '11px',
+          lineHeight: 1.42,
+          color: '#cfe2d9',
+          marginTop: '4px',
+          whiteSpace: 'normal',
+        }}
+      >
+        {guide.hoverTip}
+      </div>
+      <div
+        style={{
+          fontSize: '10px',
+          fontWeight: 700,
+          color: '#6fd1a9',
+          marginTop: '6px',
+        }}
+      >
+        Click pin to walk nurse here →
+      </div>
+    </div>
+  );
+}
 
 function InteractiveHotspot({
   position,
@@ -1235,79 +1304,107 @@ function InteractiveHotspot({
   const ctx = React.useContext(HotspotContext);
   if (!ctx.visible) return null;
   const stationLabel = ctx.labels[objConfig.id] || objConfig.label.split(' (')[0];
+  const isTutorialSpotlit = ctx.tutorialMode && ctx.highlightId === objConfig.id;
   // StudyAI Figma 36:53..36:67 Hotspot Design: circular mint/amber ring + dark forest label pill
-  const ringBorder = isSelected ? '#e8b04b' : isCompleted ? '#4e8a72' : '#6fd1a9';
-  const ringFill = isSelected
-    ? 'rgba(232, 176, 75, 0.22)'
-    : isCompleted
-      ? 'rgba(78, 138, 114, 0.14)'
-      : 'rgba(111, 209, 169, 0.14)';
+  const ringBorder = isTutorialSpotlit
+    ? '#cde8a2'
+    : isSelected
+      ? '#e8b04b'
+      : isCompleted
+        ? '#4e8a72'
+        : '#6fd1a9';
+  const ringFill = isTutorialSpotlit
+    ? 'rgba(205, 232, 162, 0.28)'
+    : isSelected
+      ? 'rgba(232, 176, 75, 0.22)'
+      : isCompleted
+        ? 'rgba(78, 138, 114, 0.14)'
+        : 'rgba(111, 209, 169, 0.14)';
 
   return (
     <group position={position}>
-      <Html center zIndexRange={[20, 0]}>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            e.currentTarget.blur();
-            onSelect(objConfig.id);
-          }}
-          onMouseEnter={() => setHovered(true)}
-          onMouseLeave={() => setHovered(false)}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '5px',
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            cursor: 'pointer',
-            transform: hovered || isSelected ? 'scale(1.08)' : 'scale(1)',
-            transition: 'transform 0.15s ease',
-            fontFamily: 'inherit',
-          }}
-        >
-          <span
+      <Html center zIndexRange={[hovered && ctx.tutorialMode ? 45 : 20, 0]}>
+        <div style={{ position: 'relative', display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
+          <TutorialPinTooltip stationId={objConfig.id} visible={ctx.tutorialMode && hovered} />
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              e.currentTarget.blur();
+              onSelect(objConfig.id);
+            }}
+            onMouseEnter={() => {
+              setHovered(true);
+              if (ctx.tutorialMode) ctx.onHover?.(objConfig.id);
+            }}
+            onMouseLeave={() => {
+              setHovered(false);
+              if (ctx.tutorialMode) ctx.onHover?.(null);
+            }}
             style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '50%',
-              background: ringFill,
-              border: `2px solid ${ringBorder}`,
-              boxShadow: isSelected
-                ? '0 0 0 4px rgba(232, 176, 75, 0.18), 0 6px 18px rgba(10, 19, 16, 0.45)'
-                : '0 0 0 4px rgba(111, 209, 169, 0.10), 0 6px 18px rgba(10, 19, 16, 0.4)',
-              display: 'inline-flex',
+              display: 'flex',
+              flexDirection: 'column',
               alignItems: 'center',
-              justifyContent: 'center',
+              gap: '5px',
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              transform: hovered || isSelected || isTutorialSpotlit ? 'scale(1.10)' : 'scale(1)',
+              transition: 'transform 0.15s ease',
+              fontFamily: 'inherit',
             }}
           >
             <span
               style={{
-                width: '8px',
-                height: '8px',
+                width: '36px',
+                height: '36px',
                 borderRadius: '50%',
-                background: ringBorder,
+                background: ringFill,
+                border: `2px solid ${ringBorder}`,
+                boxShadow: isTutorialSpotlit
+                  ? '0 0 0 6px rgba(205, 232, 162, 0.30), 0 8px 22px rgba(10, 19, 16, 0.55)'
+                  : isSelected
+                    ? '0 0 0 4px rgba(232, 176, 75, 0.18), 0 6px 18px rgba(10, 19, 16, 0.45)'
+                    : '0 0 0 4px rgba(111, 209, 169, 0.10), 0 6px 18px rgba(10, 19, 16, 0.4)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
               }}
-            />
-          </span>
-          <span
-            style={{
-              padding: '3px 11px',
-              borderRadius: '999px',
-              background: isSelected ? '#143528' : 'rgba(10, 19, 16, 0.88)',
-              border: isSelected ? '1px solid #6fd1a9' : '1px solid #2a4136',
-              color: '#ddebe4',
-              fontSize: '11px',
-              fontWeight: 700,
-              whiteSpace: 'nowrap',
-              boxShadow: '0 6px 16px rgba(0, 0, 0, 0.35)',
-            }}
-          >
-            {stationLabel}
-          </span>
-        </button>
+            >
+              <span
+                style={{
+                  width: '8px',
+                  height: '8px',
+                  borderRadius: '50%',
+                  background: ringBorder,
+                }}
+              />
+            </span>
+            <span
+              style={{
+                padding: '3px 11px',
+                borderRadius: '999px',
+                background: isTutorialSpotlit
+                  ? '#1a3d2e'
+                  : isSelected
+                    ? '#143528'
+                    : 'rgba(10, 19, 16, 0.88)',
+                border: isTutorialSpotlit
+                  ? '1.5px solid #cde8a2'
+                  : isSelected
+                    ? '1px solid #6fd1a9'
+                    : '1px solid #2a4136',
+                color: isTutorialSpotlit ? '#cde8a2' : '#ddebe4',
+                fontSize: '11px',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                boxShadow: '0 6px 16px rgba(0, 0, 0, 0.35)',
+              }}
+            >
+              {isTutorialSpotlit ? `★ ${stationLabel}` : stationLabel}
+            </span>
+          </button>
+        </div>
       </Html>
     </group>
   );
@@ -1379,6 +1476,7 @@ function InteractiveBedSideRail({ side, isUp, geometry, baseMaterial, frozen, on
   const armBackRef = useRef();
   const progressRef = useRef(isUp ? 1 : 0);
   const [hovered, setHovered] = useState(false);
+  const ctx = React.useContext(HotspotContext);
   const sideSign = side === 'left' ? 1 : -1;
 
   const railMaterial = useMemo(() => {
@@ -1466,16 +1564,24 @@ function InteractiveBedSideRail({ side, isUp, geometry, baseMaterial, frozen, on
 
         {/* Dedicated spoiler-free Side Rail Marker Pin */}
         {!frozen && (
-          <Html position={[sideSign * 0.58, 1.18, 0.05]} center zIndexRange={[20, 0]}>
-            <button
-              type="button"
-              onClick={handleClick}
-              onMouseEnter={() => setHovered(true)}
-              onMouseLeave={() => setHovered(false)}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
+          <Html position={[sideSign * 0.58, 1.18, 0.05]} center zIndexRange={[hovered && ctx.tutorialMode ? 45 : 20, 0]}>
+            <div style={{ position: 'relative', display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
+              <TutorialPinTooltip stationId="side_rail" visible={ctx.tutorialMode && hovered} />
+              <button
+                type="button"
+                onClick={handleClick}
+                onMouseEnter={() => {
+                  setHovered(true);
+                  if (ctx.tutorialMode) ctx.onHover?.('side_rail');
+                }}
+                onMouseLeave={() => {
+                  setHovered(false);
+                  if (ctx.tutorialMode) ctx.onHover?.(null);
+                }}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
                 gap: '4px',
                 background: 'transparent',
                 border: 'none',
@@ -1527,7 +1633,8 @@ function InteractiveBedSideRail({ side, isUp, geometry, baseMaterial, frozen, on
                   Side Rail
                 </span>
               )}
-            </button>
+              </button>
+            </div>
           </Html>
         )}
       </group>
@@ -2629,7 +2736,7 @@ function PatientAndWristband({
       <group ref={headOverlayRef} position={[0, 1.34, -0.92]}>
 
         {/* Interactive Patient Verbal Assessment Bubble — Matches Figma 36:80 / 29:3851 */}
-        {patientAssessed && verbalState.text && (
+        {patientAssessed && !hotspotCtx.tutorialMode && verbalState.text && (
           <Html position={[0, 0.38, 0]} center zIndexRange={[18, 0]}>
             <div
               onClick={stop(() => {
@@ -2890,21 +2997,31 @@ function SurgicalDrainsAndDressing3D({
   if (!ctx.visible || !surgicalObj) return null;
 
   const elevY = Math.sin(THREE.MathUtils.degToRad(Math.max(0, bedAngle))) * 0.065;
-  const stationLabel = ctx.labels[surgicalObj.id] || 'Abdominal Assessment';
+  const stationLabel = ctx.tutorialMode
+    ? 'Physical Exam Pin'
+    : ctx.labels[surgicalObj.id] || 'Abdominal Assessment';
 
-  // Expressive clinical emote state (neutral/attention-calling without low-poly 3D clutter)
-  const emoteGlyph = primaryDressingRemoved ? '⚠️' : jpAssessed ? '🩹' : emoteIcon;
-  const accentColor = primaryDressingRemoved
-    ? '#ee8572'
-    : isSelected
-      ? '#e8b04b'
+  // Expressive clinical emote state (neutral stethoscope during orientation so no case spoilers leak)
+  const emoteGlyph = ctx.tutorialMode
+    ? '🩺'
+    : primaryDressingRemoved
+      ? '⚠️'
       : jpAssessed
-        ? '#6fd1a9'
-        : '#f28b82';
+        ? '🩹'
+        : emoteIcon;
+  const accentColor = ctx.tutorialMode
+    ? '#6fd1a9'
+    : primaryDressingRemoved
+      ? '#ee8572'
+      : isSelected
+        ? '#e8b04b'
+        : jpAssessed
+          ? '#6fd1a9'
+          : '#f28b82';
 
   return (
     <group position={[0, 1.53 + elevY, -0.14]}>
-      <Html center zIndexRange={[22, 0]}>
+      <Html center zIndexRange={[hovered && ctx.tutorialMode ? 45 : 22, 0]}>
         <style>{`
           @keyframes studyaiEmoteFloat {
             0%, 100% { transform: translateY(0px); }
@@ -2916,15 +3033,23 @@ function SurgicalDrainsAndDressing3D({
             100% { transform: scale(1.48); opacity: 0; }
           }
         `}</style>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            e.currentTarget.blur();
-            onSelectObject('surgical_site');
-          }}
-          onMouseEnter={() => setHovered(true)}
-          onMouseLeave={() => setHovered(false)}
+        <div style={{ position: 'relative', display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
+          <TutorialPinTooltip stationId="surgical_site" visible={ctx.tutorialMode && hovered} />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              e.currentTarget.blur();
+              onSelectObject('surgical_site');
+            }}
+            onMouseEnter={() => {
+              setHovered(true);
+              if (ctx.tutorialMode) ctx.onHover?.('surgical_site');
+            }}
+            onMouseLeave={() => {
+              setHovered(false);
+              if (ctx.tutorialMode) ctx.onHover?.(null);
+            }}
           title="Inspect surgical site & watch clinical video"
           style={{
             display: 'flex',
@@ -3006,9 +3131,10 @@ function SurgicalDrainsAndDressing3D({
               boxShadow: '0 6px 16px rgba(0, 0, 0, 0.38)',
             }}
           >
-            {hovered ? `${stationLabel} · Watch clip ▶` : stationLabel}
+            {hovered && !ctx.tutorialMode ? `${stationLabel} · Watch clip ▶` : stationLabel}
           </span>
-        </button>
+          </button>
+        </div>
       </Html>
     </group>
   );
@@ -4243,9 +4369,14 @@ const Room3D = React.memo(function Room3D({
   nurseCue,
   quality = 'auto',
   onQualityStats,
+  tutorialMode = false,
+  tutorialHighlightId = null,
+  onTutorialHover = null,
+  onTutorialOrbit = null,
 }) {
   const controlsRef = useRef();
   const isAnimatingRef = useRef(false);
+  const userDraggingRef = useRef(false);
   const [scrubStyle, setScrubStyle] = useState('plum');
   const [dpr, setDpr] = useState(() => dprForMode(quality));
 
@@ -4306,8 +4437,11 @@ const Room3D = React.memo(function Room3D({
       labels: stationLabels,
       inspected: inspectedStations,
       visible: !frozen,
+      tutorialMode,
+      highlightId: tutorialHighlightId,
+      onHover: onTutorialHover,
     }),
-    [stationLabels, inspectedStations, frozen]
+    [stationLabels, inspectedStations, frozen, tutorialMode, tutorialHighlightId, onTutorialHover]
   );
 
   const getObj = (id) =>
@@ -4368,6 +4502,13 @@ const Room3D = React.memo(function Room3D({
           target={[0, 0.95, -0.05]}
           onStart={() => {
             isAnimatingRef.current = false;
+            userDraggingRef.current = true;
+          }}
+          onChange={() => {
+            if (userDraggingRef.current) onTutorialOrbit?.();
+          }}
+          onEnd={() => {
+            userDraggingRef.current = false;
           }}
         />
 
@@ -4438,7 +4579,7 @@ const Room3D = React.memo(function Room3D({
               />
 
               <PatientAndWristband
-                patient={scenarioData.patient}
+                patient={tutorialMode ? TUTORIAL_SAMPLE_PATIENT : scenarioData.patient}
                 bedAngle={Math.max(0, bedAngle)}
                 o2Device={o2Device}
                 verifiedId={verifiedId}
@@ -4449,7 +4590,7 @@ const Room3D = React.memo(function Room3D({
                 portRefs={portRefs}
                 vitals={vitals}
                 monitorConnected={monitorConnected}
-                verbalCues={scenarioData.patient_verbal_cues}
+                verbalCues={tutorialMode ? {} : scenarioData.patient_verbal_cues}
                 wristbandObj={getObj('wristband')}
                 {...sel('wristband')}
               />
@@ -4471,7 +4612,7 @@ const Room3D = React.memo(function Room3D({
             </TrendelenburgTilt>
 
             <BedsideMonitor3D
-              patientName={scenarioData.patient.name}
+              patientName={tutorialMode ? TUTORIAL_SAMPLE_PATIENT.name : scenarioData.patient.name}
               monitorConnected={monitorConnected}
               portRefs={portRefs}
               monitorObj={getObj('bedside_monitor')}

@@ -26,6 +26,8 @@ import {
   VolumeX,
   LogOut,
   Pause,
+  Play,
+  Sparkles,
 } from 'lucide-react';
 import scenarioData from '../config/scenario_hypoxia.json';
 import { sendTelemetry } from '../utils/telemetryEmitter';
@@ -48,6 +50,13 @@ import {
   PatientDistressPopover,
   DeteriorationCinemaModal,
 } from '../components/exam/DeteriorationVideoModal';
+import {
+  TutorialCoachOverlay,
+  TutorialStationSandboxBody,
+  TUTORIAL_STORAGE_KEY,
+  TUTORIAL_SAMPLE_VITALS,
+  TUTORIAL_SAMPLE_PATIENT,
+} from '../components/exam/TutorialCoachOverlay';
 import { QUALITY_MODES, QUALITY_TIERS, nativePercent } from '../components/AdaptiveQuality';
 import useViewport from '../lib/useViewport';
 
@@ -125,6 +134,19 @@ const initialClinicalState = () => ({
 
 const EMPTY_SUBMISSION = { status: 'idle', payload: null, result: null, error: null };
 
+const initialTutorialPractice = () => ({
+  monitorConnected: false,
+  verifiedId: false,
+  sampleEhrTab: 'notes',
+  bedAngle: 0,
+  leftRailUp: false,
+  rightRailUp: false,
+  o2Device: null,
+  pcaPaused: false,
+  physicalChecked: false,
+  inspectedStations: [],
+});
+
 export default function StudyAiExamPage() {
   const { width: vw, isPhone, isTablet, isTouch, isLandscape } = useViewport();
   const [examStage, setExamStage] = useState(EXAM_STAGES.PRE_BRIEFING);
@@ -184,6 +206,22 @@ export default function StudyAiExamPage() {
   const walkPausedAccumMsRef = useRef(0);
   const walkPauseStartMsRef = useRef(null);
   const [isNurseWalking, setIsNurseWalking] = useState(false);
+  const [tutorialSeen, setTutorialSeen] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState(0);
+  const [tutorialHoveredTarget, setTutorialHoveredTarget] = useState(null);
+  const [tutorialCuePreview, setTutorialCuePreview] = useState(false);
+  const [tutorialProgress, setTutorialProgress] = useState({
+    orbited: false,
+    hovered: false,
+    walked: false,
+    acted: false,
+  });
+  const [tutorialPractice, setTutorialPractice] = useState(initialTutorialPractice);
+  const tutorialStepRef = useRef(0);
+  tutorialStepRef.current = tutorialStep;
+  const tutorialPracticeRef = useRef(tutorialPractice);
+  tutorialPracticeRef.current = tutorialPractice;
+  const tutorialEnteredAtRef = useRef(0);
   const endedRef = useRef(false);
   const pendingStationRef = useRef(null);
   const inspectedRef = useRef([]);
@@ -192,11 +230,14 @@ export default function StudyAiExamPage() {
   const criticalStartRef = useRef(null);
 
   const isBedside = examStage === EXAM_STAGES.BEDSIDE;
-  const frozen = !isBedside;
+  const isTutorial = examStage === EXAM_STAGES.TUTORIAL;
+  const isRoomActive = isBedside || isTutorial;
+  const frozen = !isRoomActive;
 
   // Deterministic physiology: vitals are derived from the room state, never mutated by timers
   const vitals = useMemo(() => computeVitals(clin, scenarioData), [clin]);
-  useLiveVitalsDriver(vitals);
+  const activeVitals = isTutorial ? TUTORIAL_SAMPLE_VITALS : vitals;
+  useLiveVitalsDriver(activeVitals);
   const vitalsRef = useRef(vitals);
   vitalsRef.current = vitals;
   const clinRef = useRef(clin);
@@ -426,7 +467,12 @@ export default function StudyAiExamPage() {
   /* ---------------- Esc closes the station panel / confirm dialog ---------------- */
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key !== 'Escape' || examStage !== EXAM_STAGES.BEDSIDE) return;
+      if (
+        e.key !== 'Escape' ||
+        (examStage !== EXAM_STAGES.BEDSIDE && examStage !== EXAM_STAGES.TUTORIAL)
+      ) {
+        return;
+      }
       if (distressVideoOpen) {
         setDistressVideoOpen(false);
       } else if (distressInspectorOpen) {
@@ -443,7 +489,54 @@ export default function StudyAiExamPage() {
   }, [examStage, showConcludeConfirm, distressVideoOpen, distressInspectorOpen]);
 
   /* ---------------- Stage transitions & Platform URL Integration ---------------- */
+  const markTutorialSeen = useCallback(() => {
+    setTutorialSeen(true);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(TUTORIAL_STORAGE_KEY, '1');
+      }
+    } catch {}
+  }, []);
+
+  const handleStartTutorial = useCallback(() => {
+    examStartRef.current = null;
+    walkPausedAccumMsRef.current = 0;
+    walkPauseStartMsRef.current = null;
+    setIsNurseWalking(false);
+    endedRef.current = false;
+    pendingStationRef.current = null;
+    setActiveDrawerId(null);
+    setDrawerMinimized(false);
+    setShowConcludeConfirm(false);
+    setDistressEmoteActive(false);
+    setDistressPopoverVisible(false);
+    setDistressInspectorOpen(false);
+    setDistressVideoOpen(false);
+    setTutorialStep(0);
+    setTutorialHoveredTarget(null);
+    setTutorialCuePreview(false);
+    setTutorialProgress({ orbited: false, hovered: false, walked: false, acted: false });
+    setTutorialPractice(initialTutorialPractice());
+    tutorialEnteredAtRef.current = Date.now();
+    setExamStage(EXAM_STAGES.TUTORIAL);
+    setIntroTrigger((t) => t + 1);
+    setCameraFocusId('overview');
+    setCameraTrigger((t) => t + 1);
+  }, []);
+
   const handleBegin = useCallback(() => {
+    markTutorialSeen();
+    setTutorialPractice(initialTutorialPractice());
+    setTutorialCuePreview(false);
+    setTutorialHoveredTarget(null);
+    setClin(initialClinicalState());
+    setInspectedStations([]);
+    inspectedRef.current = [];
+    setActionTimeline([]);
+    setStationAnswers({});
+    setActiveDrawerId(null);
+    setDrawerMinimized(false);
+    pendingStationRef.current = null;
     examStartRef.current = Date.now();
     walkPausedAccumMsRef.current = 0;
     walkPauseStartMsRef.current = null;
@@ -464,14 +557,30 @@ export default function StudyAiExamPage() {
     setCameraFocusId('overview');
     setCameraTrigger((t) => t + 1);
     recordEvent('BEGIN_TIMED_ASSESSMENT', null, `Time limit ${formatClock(EX.duration_sec)}`);
-  }, [recordEvent]);
+  }, [markTutorialSeen, recordEvent]);
+
+  const handlePrimaryBriefingStart = useCallback(() => {
+    if (!tutorialSeen) {
+      handleStartTutorial();
+    } else {
+      handleBegin();
+    }
+  }, [tutorialSeen, handleStartTutorial, handleBegin]);
 
   // Oluwaseun StudyAI Platform Integration: ?autostart=1 skips the duplicate intro screen
-  // and drops the candidate directly into the 3D bedside assessment while preserving session/student IDs
+  // and drops the candidate into the 30s tutorial on first visit (or directly into bedside on return)
   useEffect(() => {
     if (typeof window === 'undefined' || autostartHandledRef.current) return;
     autostartHandledRef.current = true;
+    let seen = false;
+    try {
+      seen = window.localStorage.getItem(TUTORIAL_STORAGE_KEY) === '1';
+    } catch {}
     const sp = new URLSearchParams(window.location.search);
+    const forceTutorial = sp.get('tutorial') === '1' || sp.get('tutorial') === 'true';
+    const skipTutorial = sp.get('skip_tutorial') === '1' || sp.get('skip_tutorial') === 'true';
+    setTutorialSeen(seen && !forceTutorial);
+
     const sessionId = sp.get('session_id');
     const studentId = sp.get('student_id');
     const studentName = sp.get('student_name');
@@ -485,10 +594,16 @@ export default function StudyAiExamPage() {
       sp.get('autostart') === 'true' ||
       sp.get('skip_intro') === '1' ||
       sp.get('entry') === 'direct';
-    if (autostart) {
-      handleBegin();
+    if (forceTutorial) {
+      handleStartTutorial();
+    } else if (autostart) {
+      if (!seen && !skipTutorial) {
+        handleStartTutorial();
+      } else {
+        handleBegin();
+      }
     }
-  }, [handleBegin]);
+  }, [handleBegin, handleStartTutorial]);
 
   const buildPayload = () => {
     const c = endInfo.clin;
@@ -635,7 +750,12 @@ export default function StudyAiExamPage() {
   cameraFocusIdRef.current = cameraFocusId;
 
   const handleSelectStation = useCallback((id) => {
-    if (examStageRef.current !== EXAM_STAGES.BEDSIDE) return;
+    if (
+      examStageRef.current !== EXAM_STAGES.BEDSIDE &&
+      examStageRef.current !== EXAM_STAGES.TUTORIAL
+    ) {
+      return;
+    }
     pendingDistressVideoRef.current = false;
     setDistressVideoOpen(false);
     if (id === 'wristband') {
@@ -646,6 +766,28 @@ export default function StudyAiExamPage() {
     setCameraFocusId(id);
     setCameraTrigger((t) => t + 1);
   }, []);
+
+  const handleTutorialHover = useCallback((targetId) => {
+    if (Date.now() - tutorialEnteredAtRef.current < 480) return;
+    setTutorialHoveredTarget(targetId);
+    if (targetId) {
+      setTutorialProgress((prev) => (prev.hovered ? prev : { ...prev, hovered: true }));
+    }
+  }, []);
+
+  const handleTutorialOrbit = useCallback(() => {
+    if (Date.now() - tutorialEnteredAtRef.current < 480) return;
+    setTutorialProgress((prev) => (prev.orbited ? prev : { ...prev, orbited: true }));
+  }, []);
+
+  const handleUpdateTutorialPractice = useCallback(
+    (patchObj, stationId) => {
+      if (stationId) cueNurse(stationId);
+      setTutorialPractice((prev) => ({ ...prev, ...patchObj }));
+      setTutorialProgress((prev) => (prev.acted ? prev : { ...prev, acted: true }));
+    },
+    [cueNurse]
+  );
 
   const viewEhrTab = useCallback(
     (tab) => {
@@ -660,6 +802,24 @@ export default function StudyAiExamPage() {
 
   const handleNurseArrive = useCallback(
     (id) => {
+      if (examStageRef.current === EXAM_STAGES.TUTORIAL) {
+        if (pendingStationRef.current !== id) return;
+        pendingStationRef.current = null;
+        if (id === 'patient_observe') return;
+        setActiveDrawerId(id);
+        setDrawerMinimized(false);
+        setTutorialProgress((prev) => ({ ...prev, walked: true }));
+        setTutorialPractice((prev) => ({
+          ...prev,
+          inspectedStations: prev.inspectedStations.includes(id)
+            ? prev.inspectedStations
+            : [...prev.inspectedStations, id],
+        }));
+        if (tutorialStepRef.current === 1) {
+          setTutorialStep(2);
+        }
+        return;
+      }
       if (examStageRef.current !== EXAM_STAGES.BEDSIDE || pendingStationRef.current !== id) return;
       pendingStationRef.current = null;
       if (id === 'patient_observe') {
@@ -722,6 +882,11 @@ export default function StudyAiExamPage() {
   }, []);
 
   const handleNurseWalkingChange = useCallback((walking) => {
+    if (examStageRef.current === EXAM_STAGES.TUTORIAL) {
+      const tutWalk = Boolean(walking);
+      setIsNurseWalking((prev) => (prev === tutWalk ? prev : tutWalk));
+      return;
+    }
     const activeWalk =
       Boolean(walking) &&
       examStageRef.current === EXAM_STAGES.BEDSIDE &&
@@ -843,6 +1008,19 @@ export default function StudyAiExamPage() {
 
   const handleToggleSideRail = useCallback(
     (side) => {
+      if (examStageRef.current === EXAM_STAGES.TUTORIAL) {
+        const curT = tutorialPracticeRef.current;
+        const isLeftT = side === 'left';
+        const nextValT = !(isLeftT ? curT.leftRailUp : curT.rightRailUp);
+        clinicalAudio.playSideRailLatch(nextValT);
+        setTutorialPractice((prev) => ({
+          ...prev,
+          leftRailUp: isLeftT ? nextValT : prev.leftRailUp,
+          rightRailUp: isLeftT ? prev.rightRailUp : nextValT,
+        }));
+        setTutorialProgress((prev) => ({ ...prev, walked: true, acted: true }));
+        return;
+      }
       const cur = clinRef.current;
       const isLeft = side === 'left';
       const nextVal = !(isLeft ? cur.leftRailUp : cur.rightRailUp);
@@ -973,8 +1151,9 @@ export default function StudyAiExamPage() {
     .slice(-3);
 
   const totalStations = EX.walk_bar_order.length;
+  const activeInspectedStations = isTutorial ? tutorialPractice.inspectedStations : inspectedStations;
   const stationProgressPct = totalStations
-    ? Math.min(100, (inspectedStations.length / totalStations) * 100)
+    ? Math.min(100, (activeInspectedStations.length / totalStations) * 100)
     : 0;
 
   const pillControl = {
@@ -995,10 +1174,21 @@ export default function StudyAiExamPage() {
   };
 
   // Clinical colour helper for Figma 36:68 "Vitals — live" card
-  const hrColor = vitals.hr > 105 || vitals.hr < 55 ? '#e8b04b' : '#bfe8d6';
-  const spo2Color = vitals.spo2 < 90 ? '#ee8572' : vitals.spo2 < 94 ? '#e8b04b' : '#bfe8d6';
-  const rrColor = vitals.rr <= 12 ? '#ee8572' : vitals.rr > 22 ? '#e8b04b' : '#bfe8d6';
-  const bpColor = parseSystolic(vitals.bp) < 95 ? '#ee8572' : '#bfe8d6';
+  const activeMonitorConnected = isTutorial
+    ? tutorialPractice.monitorConnected
+    : clin.monitorConnected;
+  const hrColor = activeVitals.hr > 105 || activeVitals.hr < 55 ? '#e8b04b' : '#bfe8d6';
+  const spo2Color =
+    activeVitals.spo2 < 90 ? '#ee8572' : activeVitals.spo2 < 94 ? '#e8b04b' : '#bfe8d6';
+  const rrColor = activeVitals.rr <= 12 ? '#ee8572' : activeVitals.rr > 22 ? '#e8b04b' : '#bfe8d6';
+  const bpColor = parseSystolic(activeVitals.bp) < 95 ? '#ee8572' : '#bfe8d6';
+  const tutorialHighlightStationId = isTutorial
+    ? tutorialHoveredTarget && !tutorialHoveredTarget.startsWith('hud:')
+      ? tutorialHoveredTarget
+      : tutorialStep === 1 && !tutorialProgress.walked
+        ? 'bedside_monitor'
+        : null
+    : null;
 
   return (
     <div
@@ -1011,7 +1201,7 @@ export default function StudyAiExamPage() {
         overflow: 'hidden',
       }}
     >
-      {/* 3D ROOM — frozen + blurred outside the timed bedside phase (zero CSS filter during bedside for max WebGL FPS) */}
+      {/* 3D ROOM — frozen + blurred outside bedside/tutorial phases (zero CSS filter during room active for max WebGL FPS) */}
       <div
         style={{
           position: 'absolute',
@@ -1023,22 +1213,22 @@ export default function StudyAiExamPage() {
       >
         <Room3D
           scenarioData={scenarioData}
-          vitals={vitals}
-          monitorConnected={clin.monitorConnected}
-          bedAngle={clin.bedAngle}
-          leftRailUp={clin.leftRailUp}
-          rightRailUp={clin.rightRailUp}
+          vitals={activeVitals}
+          monitorConnected={activeMonitorConnected}
+          bedAngle={isTutorial ? tutorialPractice.bedAngle : clin.bedAngle}
+          leftRailUp={isTutorial ? tutorialPractice.leftRailUp : clin.leftRailUp}
+          rightRailUp={isTutorial ? tutorialPractice.rightRailUp : clin.rightRailUp}
           onToggleSideRail={handleToggleSideRail}
-          o2Device={clin.o2Device}
-          pcaPaused={clin.pcaPaused}
-          verifiedId={clin.verifiedId}
-          jpAssessed={clin.jpAssessed}
-          primaryDressingRemoved={clin.primaryDressingRemoved}
-          hemorrhageShock={clin.hemorrhageShock}
-          crystalloidBolus={clin.crystalloidBolus}
-          distressEmoteVisible={distressEmoteActive}
-          onInspectDistress={handleInspectDistress}
-          completedObjects={inspectedStations}
+          o2Device={isTutorial ? tutorialPractice.o2Device : clin.o2Device}
+          pcaPaused={isTutorial ? tutorialPractice.pcaPaused : clin.pcaPaused}
+          verifiedId={isTutorial ? tutorialPractice.verifiedId : clin.verifiedId}
+          jpAssessed={isTutorial ? tutorialPractice.physicalChecked : clin.jpAssessed}
+          primaryDressingRemoved={isTutorial ? false : clin.primaryDressingRemoved}
+          hemorrhageShock={isTutorial ? false : clin.hemorrhageShock}
+          crystalloidBolus={isTutorial ? false : clin.crystalloidBolus}
+          distressEmoteVisible={isTutorial ? tutorialCuePreview : distressEmoteActive}
+          onInspectDistress={isTutorial ? () => setTutorialCuePreview((v) => !v) : handleInspectDistress}
+          completedObjects={activeInspectedStations}
           selectedObjectId={activeDrawerId}
           onSelectObject={handleSelectStation}
           darkMode={darkMode}
@@ -1046,7 +1236,7 @@ export default function StudyAiExamPage() {
           cameraTrigger={cameraTrigger}
           introTrigger={introTrigger}
           frozen={frozen}
-          inspectedStations={inspectedStations}
+          inspectedStations={activeInspectedStations}
           stationLabels={EX.station_labels}
           onNurseArrive={handleNurseArrive}
           onNurseDepart={handleNurseDepart}
@@ -1054,10 +1244,14 @@ export default function StudyAiExamPage() {
           nurseCue={nurseCue}
           quality={quality}
           onQualityStats={setQualityStats}
+          tutorialMode={isTutorial}
+          tutorialHighlightId={tutorialHighlightStationId}
+          onTutorialHover={handleTutorialHover}
+          onTutorialOrbit={handleTutorialOrbit}
         />
       </div>
 
-      {isBedside && (
+      {isRoomActive && (
         <>
           {/* TOP SCENARIO HEADER BAR — Matches Figma 36:7 ("Entry assessment — scenario") */}
           <header
@@ -1108,11 +1302,11 @@ export default function StudyAiExamPage() {
                     style={{
                       fontSize: '15px',
                       fontWeight: 800,
-                      color: '#eaf2ee',
+                      color: isTutorial ? '#cde8a2' : '#eaf2ee',
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    Entry assessment — scenario
+                    {isTutorial ? 'Interactive room tutorial' : 'Entry assessment — scenario'}
                   </span>
                 )}
 
@@ -1124,15 +1318,15 @@ export default function StudyAiExamPage() {
                     height: '31px',
                     padding: '0 13px',
                     borderRadius: '999px',
-                    background: '#11211a',
-                    border: '1px solid #2a4136',
+                    background: isTutorial ? 'rgba(205, 232, 162, 0.12)' : '#11211a',
+                    border: isTutorial ? '1px solid rgba(205, 232, 162, 0.38)' : '1px solid #2a4136',
                     fontSize: '12.5px',
                     minWidth: 0,
                     overflow: 'hidden',
                   }}
                 >
-                  <strong style={{ color: '#ddebe4', fontWeight: 800, whiteSpace: 'nowrap' }}>
-                    {formattedPatientName}
+                  <strong style={{ color: isTutorial ? '#cde8a2' : '#ddebe4', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                    {isTutorial ? 'MORGAN, Alex' : formattedPatientName}
                   </strong>
                   <span
                     style={{
@@ -1142,8 +1336,13 @@ export default function StudyAiExamPage() {
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    {scenarioData.patient.age} {scenarioData.patient.gender?.[0]}
-                    {!isPhone ? ' · PACU · Post-op' : ''}
+                    {isTutorial
+                      ? isPhone
+                        ? 'Practice'
+                        : 'Practice Sandbox · Untimed'
+                      : `${scenarioData.patient.age} ${scenarioData.patient.gender?.[0]}${
+                          !isPhone ? ' · PACU · Post-op' : ''
+                        }`}
                   </span>
                 </div>
 
@@ -1183,7 +1382,7 @@ export default function StudyAiExamPage() {
                       className="font-mono-clinical"
                       style={{ fontSize: '12px', color: '#8ca69b', whiteSpace: 'nowrap' }}
                     >
-                      station {inspectedStations.length} of {totalStations}
+                      station {activeInspectedStations.length} of {totalStations}
                     </span>
                     <div
                       style={{
@@ -1233,15 +1432,29 @@ export default function StudyAiExamPage() {
                 {/* Countdown Timer Pill (Figma 36:17 — freezes automatically while walking between stations) */}
                 <div
                   className="font-mono-clinical"
+                  onMouseEnter={() => isTutorial && handleTutorialHover('hud:timer')}
+                  onMouseLeave={() => isTutorial && handleTutorialHover(null)}
                   style={{
                     height: '31px',
                     padding: isPhone ? '0 10px' : '0 14px',
                     borderRadius: '15.5px',
-                    background: isNurseWalking ? 'rgba(232, 176, 75, 0.16)' : '#1a2c25',
+                    background: isNurseWalking
+                      ? 'rgba(232, 176, 75, 0.16)'
+                      : isTutorial
+                        ? 'rgba(111, 209, 169, 0.14)'
+                        : '#1a2c25',
                     border: isNurseWalking
                       ? '1px solid rgba(232, 176, 75, 0.55)'
-                      : '1px solid transparent',
-                    color: isNurseWalking ? '#fde68a' : clockColor,
+                      : isTutorial && tutorialStep === 1
+                        ? '1.5px solid #cde8a2'
+                        : isTutorial
+                          ? '1px solid rgba(111, 209, 169, 0.38)'
+                          : '1px solid transparent',
+                    boxShadow:
+                      isTutorial && tutorialStep === 1
+                        ? '0 0 0 3px rgba(205, 232, 162, 0.22)'
+                        : undefined,
+                    color: isNurseWalking ? '#fde68a' : isTutorial ? '#cde8a2' : clockColor,
                     fontSize: isPhone ? '14px' : '16.5px',
                     fontWeight: 600,
                     display: 'inline-flex',
@@ -1252,12 +1465,14 @@ export default function StudyAiExamPage() {
                   title={
                     isNurseWalking
                       ? 'Timer paused while walking between bedside stations'
-                      : 'Time remaining (pauses automatically while walking)'
+                      : isTutorial
+                        ? 'Practice mode — real 05:00 countdown begins after tutorial'
+                        : 'Time remaining (pauses automatically while walking)'
                   }
                 >
                   {isNurseWalking && <Pause size={12} strokeWidth={2.6} color="#e8b04b" />}
-                  <span>{formatClock(remainingSec)}</span>
-                  {isNurseWalking && !isPhone && (
+                  <span>{formatClock(isTutorial ? EX.duration_sec : remainingSec)}</span>
+                  {isNurseWalking && !isPhone ? (
                     <span
                       style={{
                         fontSize: '10.5px',
@@ -1270,27 +1485,64 @@ export default function StudyAiExamPage() {
                     >
                       Paused
                     </span>
-                  )}
+                  ) : isTutorial && !isPhone ? (
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        letterSpacing: '0.05em',
+                        color: '#6fd1a9',
+                        fontFamily: 'inherit',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      Practice
+                    </span>
+                  ) : null}
                 </div>
 
-                {/* Outlined Save & Exit / Escalate button (Figma 36:19) */}
-                <button
-                  onClick={() => setShowConcludeConfirm(true)}
-                  style={{
-                    height: '33px',
-                    padding: isPhone ? '0 11px' : '0 15px',
-                    borderRadius: '16.5px',
-                    background: isPhone ? '#6fd1a9' : 'transparent',
-                    border: isPhone ? 'none' : '1px solid #2a4136',
-                    color: isPhone ? '#0a1310' : '#afc6bc',
-                    fontSize: isPhone ? '11.5px' : '13px',
-                    fontWeight: isPhone ? 800 : 700,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {isPhone ? 'Finish' : 'Save & exit'}
-                </button>
+                {/* Outlined Save & Exit / Escalate button (or Start Timed Exam during Tutorial) */}
+                {isTutorial ? (
+                  <button
+                    onClick={handleBegin}
+                    style={{
+                      height: '33px',
+                      padding: isPhone ? '0 11px' : '0 15px',
+                      borderRadius: '16.5px',
+                      background: '#6fd1a9',
+                      border: 'none',
+                      color: '#0a1310',
+                      fontSize: isPhone ? '11.5px' : '12.5px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                    }}
+                  >
+                    <Play size={11} fill="#0a1310" />
+                    {isPhone ? 'Start 05:00' : 'Start exam'}
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setShowConcludeConfirm(true)}
+                    style={{
+                      height: '33px',
+                      padding: isPhone ? '0 11px' : '0 15px',
+                      borderRadius: '16.5px',
+                      background: isPhone ? '#6fd1a9' : 'transparent',
+                      border: isPhone ? 'none' : '1px solid #2a4136',
+                      color: isPhone ? '#0a1310' : '#afc6bc',
+                      fontSize: isPhone ? '11.5px' : '13px',
+                      fontWeight: isPhone ? 800 : 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {isPhone ? 'Finish' : 'Save & exit'}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1306,13 +1558,13 @@ export default function StudyAiExamPage() {
                   padding: '0 10px 7px',
                 }}
               >
-                {clin.monitorConnected ? (
+                {activeMonitorConnected ? (
                   [
-                    ['HR', `${vitals.hr}`, hrColor],
-                    ['SpO₂', `${vitals.spo2}%`, spo2Color],
-                    ['BP', vitals.bp, bpColor],
-                    ['RR', `${vitals.rr}`, rrColor],
-                    ['EtCO₂', `${vitals.etco2}`, '#bfe8d6'],
+                    ['HR', `${activeVitals.hr}`, hrColor],
+                    ['SpO₂', `${activeVitals.spo2}%`, spo2Color],
+                    ['BP', activeVitals.bp, bpColor],
+                    ['RR', `${activeVitals.rr}`, rrColor],
+                    ['EtCO₂', `${activeVitals.etco2}`, '#bfe8d6'],
                   ].map(([label, val, col]) => (
                     <span
                       key={label}
@@ -1347,6 +1599,8 @@ export default function StudyAiExamPage() {
           {(!isPhone || isLandscape) && (
             <div
               onClick={() => handleSelectStation('bedside_monitor')}
+              onMouseEnter={() => isTutorial && handleTutorialHover('hud:vitals')}
+              onMouseLeave={() => isTutorial && handleTutorialHover(null)}
               title="Click to walk to Bedside Monitor"
               style={{
                 position: 'fixed',
@@ -1357,9 +1611,16 @@ export default function StudyAiExamPage() {
                 padding: '14px 18px',
                 borderRadius: '14px',
                 background: 'rgba(13, 27, 21, 0.96)',
-                border: '1px solid #2a4136',
+                border:
+                  isTutorial && tutorialStep === 2
+                    ? '1.5px solid #cde8a2'
+                    : '1px solid #2a4136',
                 cursor: 'pointer',
-                boxShadow: '0 14px 32px rgba(0, 0, 0, 0.42)',
+                boxShadow:
+                  isTutorial && tutorialStep === 2
+                    ? '0 0 0 4px rgba(205, 232, 162, 0.18), 0 14px 32px rgba(0, 0, 0, 0.42)'
+                    : '0 14px 32px rgba(0, 0, 0, 0.42)',
+                transition: 'border-color 0.2s ease, box-shadow 0.2s ease',
               }}
             >
               <div
@@ -1367,30 +1628,34 @@ export default function StudyAiExamPage() {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  marginBottom: clin.monitorConnected ? '10px' : '6px',
+                  marginBottom: activeMonitorConnected ? '10px' : '6px',
                 }}
               >
                 <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#8ca69b' }}>
-                  {clin.monitorConnected ? 'Vitals — live' : 'Vitals — standby'}
+                  {activeMonitorConnected
+                    ? isTutorial
+                      ? 'Vitals — live (sample)'
+                      : 'Vitals — live'
+                    : 'Vitals — standby'}
                 </span>
                 <span
                   style={{
                     width: '7px',
                     height: '7px',
                     borderRadius: '50%',
-                    background: clin.monitorConnected ? '#6fd1a9' : '#5e7a6c',
+                    background: activeMonitorConnected ? '#6fd1a9' : '#5e7a6c',
                   }}
                 />
               </div>
 
-              {clin.monitorConnected ? (
+              {activeMonitorConnected ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   {[
-                    ['HR', `${vitals.hr}`, hrColor],
-                    ['SpO₂', `${vitals.spo2}%`, spo2Color],
-                    ['BP', vitals.bp, '#bfe8d6'],
-                    ['RR', `${vitals.rr}`, rrColor],
-                    ['EtCO₂', `${vitals.etco2}`, '#bfe8d6'],
+                    ['HR', `${activeVitals.hr}`, hrColor],
+                    ['SpO₂', `${activeVitals.spo2}%`, spo2Color],
+                    ['BP', activeVitals.bp, '#bfe8d6'],
+                    ['RR', `${activeVitals.rr}`, rrColor],
+                    ['EtCO₂', `${activeVitals.etco2}`, '#bfe8d6'],
                   ].map(([label, value, color]) => (
                     <div
                       key={label}
@@ -1420,6 +1685,8 @@ export default function StudyAiExamPage() {
 
           {/* BOTTOM CLINICAL ACTION & WALK DOCK — Matches Figma 36:129..36:155 */}
           <div
+            onMouseEnter={() => isTutorial && handleTutorialHover('hud:walkbar')}
+            onMouseLeave={() => isTutorial && handleTutorialHover(null)}
             style={{
               position: 'fixed',
               left: 0,
@@ -1428,7 +1695,8 @@ export default function StudyAiExamPage() {
               zIndex: 38,
               paddingBottom: 'env(safe-area-inset-bottom, 0px)',
               background: 'rgba(10, 19, 16, 0.97)',
-              borderTop: '1px solid #1d2e27',
+              borderTop:
+                isTutorial && tutorialStep === 1 ? '1.5px solid #cde8a2' : '1px solid #1d2e27',
             }}
           >
             <div
@@ -1452,14 +1720,16 @@ export default function StudyAiExamPage() {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                     <span style={{ fontSize: '14.5px', fontWeight: 800, color: '#eaf2ee' }}>
-                      What do you do next?
+                      {isTutorial ? 'Practice walking between stations' : 'What do you do next?'}
                     </span>
                     <span style={{ fontSize: '12px', color: '#5e7a6c' }}>
-                      Walk to any bedside station or click its pin in the room
+                      {isTutorial
+                        ? 'Hover any 3D pin or click a station below — your 05:00 clock has not started yet'
+                        : 'Walk to any bedside station or click its pin in the room'}
                     </span>
                   </div>
 
-                  {recentTrace.length > 0 && (
+                  {!isTutorial && recentTrace.length > 0 && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                       {recentTrace.map((ev) => (
                         <span
@@ -1528,7 +1798,12 @@ export default function StudyAiExamPage() {
 
                   {EX.walk_bar_order.map((id) => {
                     const active = activeDrawerId === id;
-                    const visited = inspectedStations.includes(id);
+                    const visited = activeInspectedStations.includes(id);
+                    const spotlit = isTutorial && tutorialHighlightStationId === id;
+                    const stationBtnLabel =
+                      isTutorial && id === 'surgical_site'
+                        ? 'Physical Exam Pin'
+                        : EX.station_labels[id];
                     return (
                       <button
                         key={id}
@@ -1536,15 +1811,25 @@ export default function StudyAiExamPage() {
                           e.currentTarget.blur();
                           handleSelectStation(id);
                         }}
+                        onMouseEnter={(e) => {
+                          if (isTutorial) {
+                            e.stopPropagation();
+                            handleTutorialHover(id);
+                          }
+                        }}
                         style={{
                           height: isPhone ? '38px' : '42px',
                           padding: '0 15px',
                           borderRadius: '12px',
-                          background: active ? '#143528' : '#11211a',
-                          border: active ? '2px solid #6fd1a9' : '1px solid #2a4136',
-                          color: '#ffffff',
+                          background: spotlit ? '#1a3d2e' : active ? '#143528' : '#11211a',
+                          border: spotlit
+                            ? '1.5px solid #cde8a2'
+                            : active
+                              ? '2px solid #6fd1a9'
+                              : '1px solid #2a4136',
+                          color: spotlit ? '#cde8a2' : '#ffffff',
                           fontSize: '13px',
-                          fontWeight: active ? 700 : 500,
+                          fontWeight: active || spotlit ? 700 : 500,
                           cursor: 'pointer',
                           whiteSpace: 'nowrap',
                           flexShrink: 0,
@@ -1558,11 +1843,17 @@ export default function StudyAiExamPage() {
                             width: '7px',
                             height: '7px',
                             borderRadius: '50%',
-                            background: active ? '#6fd1a9' : visited ? '#4e8a72' : '#6fd1a9',
-                            opacity: visited && !active ? 0.6 : 1,
+                            background: spotlit
+                              ? '#cde8a2'
+                              : active
+                                ? '#6fd1a9'
+                                : visited
+                                  ? '#4e8a72'
+                                  : '#6fd1a9',
+                            opacity: visited && !active && !spotlit ? 0.6 : 1,
                           }}
                         />
-                        {EX.station_labels[id]}
+                        {stationBtnLabel}
                       </button>
                     );
                   })}
@@ -1570,12 +1861,18 @@ export default function StudyAiExamPage() {
 
                 {!isPhone && (
                   <button
-                    onClick={() => setShowConcludeConfirm(true)}
+                    onMouseEnter={(e) => {
+                      if (isTutorial) {
+                        e.stopPropagation();
+                        handleTutorialHover('hud:finish');
+                      }
+                    }}
+                    onClick={isTutorial ? handleBegin : () => setShowConcludeConfirm(true)}
                     style={{
                       height: '42px',
                       padding: '0 22px',
                       borderRadius: '12px',
-                      background: '#6fd1a9',
+                      background: isTutorial && tutorialStep === 3 ? '#cde8a2' : '#6fd1a9',
                       border: 'none',
                       color: '#0a1310',
                       fontSize: '14px',
@@ -1583,9 +1880,13 @@ export default function StudyAiExamPage() {
                       cursor: 'pointer',
                       whiteSpace: 'nowrap',
                       flexShrink: 0,
+                      boxShadow:
+                        isTutorial && tutorialStep === 3
+                          ? '0 0 0 4px rgba(205, 232, 162, 0.25)'
+                          : undefined,
                     }}
                   >
-                    Finish and see my gap chart
+                    {isTutorial ? 'Start Timed Scenario (05:00)' : 'Finish and see my gap chart'}
                   </button>
                 )}
               </div>
@@ -1628,9 +1929,13 @@ export default function StudyAiExamPage() {
           {/* 3D ROTATING WRISTBAND ARTIFACT INSPECTOR (triggers alongside the Patient Wrist sidebar) */}
           {activeDrawerId === 'wristband' && wristbandArtifactOpen && !distressVideoOpen && (
             <WristbandArtifactInspector
-              patient={scenarioData.patient}
-              verifiedId={clin.verifiedId}
-              onVerifyId={handleVerifyId}
+              patient={isTutorial ? TUTORIAL_SAMPLE_PATIENT : scenarioData.patient}
+              verifiedId={isTutorial ? tutorialPractice.verifiedId : clin.verifiedId}
+              onVerifyId={
+                isTutorial
+                  ? () => handleUpdateTutorialPractice({ verifiedId: true }, 'wristband')
+                  : handleVerifyId
+              }
               onClose={() => setWristbandArtifactOpen(false)}
               isMobile={isPhone}
             />
@@ -1640,11 +1945,19 @@ export default function StudyAiExamPage() {
           {activeDrawerId && (
             <DraggableGlassPanel
               id="drawer"
-              title={activeDrawerId === 'ehr_tablet' ? 'Patient chart' : EX.station_labels[activeDrawerId]}
+              title={
+                activeDrawerId === 'ehr_tablet'
+                  ? 'Patient chart'
+                  : isTutorial && activeDrawerId === 'surgical_site'
+                    ? 'Physical Exam Pin'
+                    : EX.station_labels[activeDrawerId]
+              }
               subtitle={
-                isTouch
-                  ? 'Inspecting station • Tap chevron to peek at room'
-                  : 'Inspecting station • Press [Esc] to close'
+                isTutorial
+                  ? 'Practice station • Resets when timed scenario begins'
+                  : isTouch
+                    ? 'Inspecting station • Tap chevron to peek at room'
+                    : 'Inspecting station • Press [Esc] to close'
               }
               icon={OBJECT_ICONS[activeDrawerId] || Activity}
               badgeColor="#1e4a38"
@@ -1664,45 +1977,73 @@ export default function StudyAiExamPage() {
               darkMode={darkMode}
               resetSignal={activeDrawerId}
             >
-              <StationPanelBody
-                stationId={activeDrawerId}
-                scenario={scenarioData}
-                darkMode={darkMode}
-                vitals={vitals}
-                monitorConnected={clin.monitorConnected}
-                vitalsDocumented={clin.vitalsDocumented}
-                onPowerOn={handlePowerOn}
-                onDocumentVitals={handleDocumentVitals}
-                verifiedId={clin.verifiedId}
-                onVerifyId={handleVerifyId}
-                wristbandArtifactOpen={wristbandArtifactOpen}
-                onOpenWristbandArtifact={() => setWristbandArtifactOpen(true)}
-                activeEhrTab={clin.activeEhrTab}
-                onSelectEhrTab={viewEhrTab}
-                allergyFlagged={clin.allergyFlagged}
-                onFlagAllergy={handleFlagAllergy}
-                cefazolinStatus={clin.cefazolinStatus}
-                onCefazolin={handleCefazolin}
-                naloxonePrepared={clin.naloxonePrepared}
-                onPrepareNaloxone={handlePrepareNaloxone}
-                onAdministerNaloxone={handleAdministerNaloxone}
-                bedAngle={clin.bedAngle}
-                onSetBed={handleSetBed}
-                jpAssessed={clin.jpAssessed}
-                gtubeVerified={clin.gtubeVerified}
-                primaryDressingRemoved={clin.primaryDressingRemoved}
-                surgicalChosenIds={clin.surgicalChosenIds}
-                onSurgicalAction={handleSurgicalAction}
-                o2Device={clin.o2Device}
-                onSetO2={handleSetO2}
-                pcaPaused={clin.pcaPaused}
-                onPcaOption={handlePcaOption}
-                crystalloidBolus={clin.crystalloidBolus}
-                onCrystalloidBolus={handleCrystalloidBolus}
-                stationAnswers={stationAnswers}
-                onAnswerStationQuestion={handleAnswerStationQuestion}
-              />
+              {isTutorial ? (
+                <TutorialStationSandboxBody
+                  stationId={activeDrawerId}
+                  practice={tutorialPractice}
+                  onUpdatePractice={handleUpdateTutorialPractice}
+                  onOpenSampleWristband={() => setWristbandArtifactOpen(true)}
+                />
+              ) : (
+                <StationPanelBody
+                  stationId={activeDrawerId}
+                  scenario={scenarioData}
+                  darkMode={darkMode}
+                  vitals={vitals}
+                  monitorConnected={clin.monitorConnected}
+                  vitalsDocumented={clin.vitalsDocumented}
+                  onPowerOn={handlePowerOn}
+                  onDocumentVitals={handleDocumentVitals}
+                  verifiedId={clin.verifiedId}
+                  onVerifyId={handleVerifyId}
+                  wristbandArtifactOpen={wristbandArtifactOpen}
+                  onOpenWristbandArtifact={() => setWristbandArtifactOpen(true)}
+                  activeEhrTab={clin.activeEhrTab}
+                  onSelectEhrTab={viewEhrTab}
+                  allergyFlagged={clin.allergyFlagged}
+                  onFlagAllergy={handleFlagAllergy}
+                  cefazolinStatus={clin.cefazolinStatus}
+                  onCefazolin={handleCefazolin}
+                  naloxonePrepared={clin.naloxonePrepared}
+                  onPrepareNaloxone={handlePrepareNaloxone}
+                  onAdministerNaloxone={handleAdministerNaloxone}
+                  bedAngle={clin.bedAngle}
+                  onSetBed={handleSetBed}
+                  jpAssessed={clin.jpAssessed}
+                  gtubeVerified={clin.gtubeVerified}
+                  primaryDressingRemoved={clin.primaryDressingRemoved}
+                  surgicalChosenIds={clin.surgicalChosenIds}
+                  onSurgicalAction={handleSurgicalAction}
+                  o2Device={clin.o2Device}
+                  onSetO2={handleSetO2}
+                  pcaPaused={clin.pcaPaused}
+                  onPcaOption={handlePcaOption}
+                  crystalloidBolus={clin.crystalloidBolus}
+                  onCrystalloidBolus={handleCrystalloidBolus}
+                  stationAnswers={stationAnswers}
+                  onAnswerStationQuestion={handleAnswerStationQuestion}
+                />
+              )}
             </DraggableGlassPanel>
+          )}
+
+          {/* INTERACTIVE 4-STEP PRE-EXAM TUTORIAL COACH OVERLAY */}
+          {isTutorial && (
+            <TutorialCoachOverlay
+              stepIndex={tutorialStep}
+              onSetStep={setTutorialStep}
+              progress={tutorialProgress}
+              hoveredTarget={tutorialHoveredTarget}
+              onSelectPreviewStation={handleTutorialHover}
+              onWalkToMonitor={() => handleSelectStation('bedside_monitor')}
+              onPreviewCueBanner={() => setTutorialCuePreview((v) => !v)}
+              cuePreviewActive={tutorialCuePreview}
+              onSkipTutorial={handleBegin}
+              onStartRealExam={handleBegin}
+              hasOpenDrawer={Boolean(activeDrawerId)}
+              isPhone={isPhone}
+              isTouch={isTouch}
+            />
           )}
 
           {/* CONCLUDE CONFIRMATION */}
@@ -1770,7 +2111,10 @@ export default function StudyAiExamPage() {
           scenario={scenarioData}
           darkMode={darkMode}
           studentName={platformParams.studentName}
-          onBegin={handleBegin}
+          tutorialSeen={tutorialSeen}
+          onBegin={handlePrimaryBriefingStart}
+          onStartTutorial={handleStartTutorial}
+          onSkipTutorialAndBegin={handleBegin}
         />
       )}
 
