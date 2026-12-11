@@ -418,7 +418,7 @@ export default function BriefingModal({ scenario, studentName, onBegin }) {
   const stats = [
     { value: '1', label: 'patient scenario' },
     { value: String(ex.walk_bar_order?.length || 7), label: 'bedside stations' },
-    { value: formatClock(ex.duration_sec), label: 'timed window' },
+    { value: formatClock(ex.duration_sec), label: 'timed window (pauses while walking)' },
   ];
 
   return (

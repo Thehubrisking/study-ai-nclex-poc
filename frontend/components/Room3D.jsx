@@ -367,6 +367,7 @@ function NurseAvatar3D({
   onArrive,
   onDepart,
   onReachSideRail,
+  onWalkingChange,
   nurseCue,
 }) {
   const { scene: nurseGltfScene, animations: nurseClips } = useGLTF(NURSE_GLB_URL);
@@ -412,6 +413,26 @@ function NurseAvatar3D({
   const keysRef = useRef({});
   const smoothSpeedRef = useRef(0);
   const reachBlendRef = useRef(0);
+  const lastWalkingReportedRef = useRef(false);
+  const walkCooldownRef = useRef(0);
+
+  useEffect(() => {
+    if (frozen && lastWalkingReportedRef.current) {
+      lastWalkingReportedRef.current = false;
+      walkCooldownRef.current = 0;
+      onWalkingChange?.(false);
+    }
+  }, [frozen, onWalkingChange]);
+
+  useEffect(
+    () => () => {
+      if (lastWalkingReportedRef.current) {
+        lastWalkingReportedRef.current = false;
+        onWalkingChange?.(false);
+      }
+    },
+    [onWalkingChange]
+  );
 
   const palette = SCRUB_PALETTES[scrubStyle] || SCRUB_PALETTES.plum;
 
@@ -689,6 +710,12 @@ function NurseAvatar3D({
           cameraFocusId !== 'overview'
         ) {
           arrivedRef.current = true;
+          // Flush walking-pause state before recording arrival event timestamp
+          if (lastWalkingReportedRef.current) {
+            lastWalkingReportedRef.current = false;
+            walkCooldownRef.current = 0;
+            onWalkingChange?.(false);
+          }
           // Lean in and examine the equipment on arrival (mocap "Inspect")
           oneShotRef.current.pending = 'Inspect';
           oneShotRef.current.pendingAge = 0;
@@ -742,11 +769,31 @@ function NurseAvatar3D({
           st.path = [{ x: st.pos.x, z: st.pos.z }];
           st.goalPos.set(st.pos.x, 0, st.pos.z);
           arrivedRef.current = true;
+          if (lastWalkingReportedRef.current) {
+            lastWalkingReportedRef.current = false;
+            walkCooldownRef.current = 0;
+            onWalkingChange?.(false);
+          }
           onArrive?.(cameraFocusId);
         }
       }
     } else {
       st.stuckT = 0;
+    }
+
+    // Edge-triggered walking telemetry: pause the 05:00 exam clock whenever the nurse is actively moving
+    const movingNow = !frozen && (actualSpeed > 0.06 || (!manualInput && desiredSpeed > 0.12));
+    if (movingNow) {
+      walkCooldownRef.current = 0.14;
+    } else if (!manualInput && desiredSpeed === 0 && actualSpeed < 0.04) {
+      walkCooldownRef.current = 0;
+    } else {
+      walkCooldownRef.current = Math.max(0, walkCooldownRef.current - frameDt);
+    }
+    const reportWalking = !frozen && (movingNow || walkCooldownRef.current > 0);
+    if (reportWalking !== lastWalkingReportedRef.current) {
+      lastWalkingReportedRef.current = reportWalking;
+      onWalkingChange?.(reportWalking);
     }
 
     if (groupRef.current) {
@@ -4192,6 +4239,7 @@ const Room3D = React.memo(function Room3D({
   stationLabels = {},
   onNurseArrive,
   onNurseDepart,
+  onWalkingChange,
   nurseCue,
   quality = 'auto',
   onQualityStats,
@@ -4373,6 +4421,7 @@ const Room3D = React.memo(function Room3D({
             onArrive={onNurseArrive}
             onDepart={onNurseDepart}
             onReachSideRail={onToggleSideRail}
+            onWalkingChange={onWalkingChange}
             nurseCue={nurseCue}
           />
 

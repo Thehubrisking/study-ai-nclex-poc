@@ -25,6 +25,7 @@ import {
   Volume2,
   VolumeX,
   LogOut,
+  Pause,
 } from 'lucide-react';
 import scenarioData from '../config/scenario_hypoxia.json';
 import { sendTelemetry } from '../utils/telemetryEmitter';
@@ -180,6 +181,9 @@ export default function StudyAiExamPage() {
   const autostartHandledRef = useRef(false);
 
   const examStartRef = useRef(null);
+  const walkPausedAccumMsRef = useRef(0);
+  const walkPauseStartMsRef = useRef(null);
+  const [isNurseWalking, setIsNurseWalking] = useState(false);
   const endedRef = useRef(false);
   const pendingStationRef = useRef(null);
   const inspectedRef = useRef([]);
@@ -204,6 +208,20 @@ export default function StudyAiExamPage() {
     []
   );
 
+  /* ---------------- Active Exam Clock Accounting (pauses while nurse walks between stations) ---------------- */
+  const getActiveExamMs = useCallback(() => {
+    if (!examStartRef.current) return 0;
+    const now = Date.now();
+    const livePauseMs =
+      walkPauseStartMsRef.current !== null
+        ? Math.max(0, now - walkPauseStartMsRef.current)
+        : 0;
+    return Math.max(
+      0,
+      now - examStartRef.current - walkPausedAccumMsRef.current - livePauseMs
+    );
+  }, []);
+
   /* ---------------- Telemetry ---------------- */
   const recordEvent = useCallback((code, objectId = null, detail = '', extra = {}) => {
     const cat = EX.event_catalog[code] || {};
@@ -212,7 +230,7 @@ export default function StudyAiExamPage() {
     const entry = {
       timestamp_sec: Number(
         (examStartRef.current
-          ? Math.min(EX.duration_sec, (Date.now() - examStartRef.current) / 1000)
+          ? Math.min(EX.duration_sec, getActiveExamMs() / 1000)
           : 0
         ).toFixed(1)
       ),
@@ -231,7 +249,7 @@ export default function StudyAiExamPage() {
       ...extra,
     };
     setActionTimeline((prev) => [...prev, { step: prev.length + 1, ...entry }]);
-  }, []);
+  }, [getActiveExamMs]);
 
   /** Logs a BLIND_INTERVENTION_PENALTY if admission safety checks are incomplete. */
   const checkBlind = (interventionLabel, objectId) => {
@@ -259,8 +277,13 @@ export default function StudyAiExamPage() {
     (reason) => {
       if (endedRef.current) return;
       endedRef.current = true;
+      if (walkPauseStartMsRef.current !== null) {
+        walkPausedAccumMsRef.current += Math.max(0, Date.now() - walkPauseStartMsRef.current);
+        walkPauseStartMsRef.current = null;
+      }
+      setIsNurseWalking(false);
       const timeUsed = Number(
-        Math.min(EX.duration_sec, (Date.now() - examStartRef.current) / 1000).toFixed(1)
+        Math.min(EX.duration_sec, getActiveExamMs() / 1000).toFixed(1)
       );
       const v = vitalsRef.current;
       const c = clinRef.current;
@@ -283,18 +306,19 @@ export default function StudyAiExamPage() {
         window.speechSynthesis.cancel();
       }
     },
-    [recordEvent]
+    [recordEvent, getActiveExamMs]
   );
 
-  /* ---------------- Exam clock (UI only — ticks at 1 Hz to avoid 4x/sec React tree reconciliation) ---------------- */
+  /* ---------------- Exam clock (pauses automatically while 3D nurse walks between stations) ---------------- */
   useEffect(() => {
     if (!isBedside) return undefined;
     const id = setInterval(() => {
-      const sec = Math.floor((Date.now() - examStartRef.current) / 1000);
+      if (walkPauseStartMsRef.current !== null) return;
+      const sec = Math.floor(getActiveExamMs() / 1000);
       setExamElapsed((prev) => (prev === sec ? prev : sec));
-    }, 1000);
+    }, 250);
     return () => clearInterval(id);
-  }, [isBedside]);
+  }, [isBedside, getActiveExamMs]);
 
   /* ---------------- Time-dependent physiology & automatic end triggers ---------------- */
   useEffect(() => {
@@ -421,6 +445,9 @@ export default function StudyAiExamPage() {
   /* ---------------- Stage transitions & Platform URL Integration ---------------- */
   const handleBegin = useCallback(() => {
     examStartRef.current = Date.now();
+    walkPausedAccumMsRef.current = 0;
+    walkPauseStartMsRef.current = null;
+    setIsNurseWalking(false);
     endedRef.current = false;
     maskingStartRef.current = null;
     renarcStartRef.current = null;
@@ -568,6 +595,9 @@ export default function StudyAiExamPage() {
 
   const handleNewAttempt = () => {
     examStartRef.current = null;
+    walkPausedAccumMsRef.current = 0;
+    walkPauseStartMsRef.current = null;
+    setIsNurseWalking(false);
     endedRef.current = false;
     pendingStationRef.current = null;
     inspectedRef.current = [];
@@ -689,6 +719,22 @@ export default function StudyAiExamPage() {
   const handleNurseDepart = useCallback(() => {
     setActiveDrawerId(null);
     pendingStationRef.current = null;
+  }, []);
+
+  const handleNurseWalkingChange = useCallback((walking) => {
+    const activeWalk =
+      Boolean(walking) &&
+      examStageRef.current === EXAM_STAGES.BEDSIDE &&
+      !endedRef.current;
+    if (activeWalk) {
+      if (walkPauseStartMsRef.current === null) {
+        walkPauseStartMsRef.current = Date.now();
+      }
+    } else if (walkPauseStartMsRef.current !== null) {
+      walkPausedAccumMsRef.current += Math.max(0, Date.now() - walkPauseStartMsRef.current);
+      walkPauseStartMsRef.current = null;
+    }
+    setIsNurseWalking((prev) => (prev === activeWalk ? prev : activeWalk));
   }, []);
 
   const handleDoorwayView = () => {
@@ -1004,6 +1050,7 @@ export default function StudyAiExamPage() {
           stationLabels={EX.station_labels}
           onNurseArrive={handleNurseArrive}
           onNurseDepart={handleNurseDepart}
+          onWalkingChange={handleNurseWalkingChange}
           nurseCue={nurseCue}
           quality={quality}
           onQualityStats={setQualityStats}
@@ -1183,24 +1230,47 @@ export default function StudyAiExamPage() {
                   {audioMuted ? <VolumeX size={13} /> : <Volume2 size={13} color="#6fd1a9" />}
                 </button>
 
-                {/* Countdown Timer Pill (Figma 36:17) */}
+                {/* Countdown Timer Pill (Figma 36:17 — freezes automatically while walking between stations) */}
                 <div
                   className="font-mono-clinical"
                   style={{
                     height: '31px',
                     padding: isPhone ? '0 10px' : '0 14px',
                     borderRadius: '15.5px',
-                    background: '#1a2c25',
-                    color: clockColor,
+                    background: isNurseWalking ? 'rgba(232, 176, 75, 0.16)' : '#1a2c25',
+                    border: isNurseWalking
+                      ? '1px solid rgba(232, 176, 75, 0.55)'
+                      : '1px solid transparent',
+                    color: isNurseWalking ? '#fde68a' : clockColor,
                     fontSize: isPhone ? '14px' : '16.5px',
                     fontWeight: 600,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
+                    transition: 'background 0.18s ease, border-color 0.18s ease, color 0.18s ease',
                   }}
-                  title="Time remaining"
+                  title={
+                    isNurseWalking
+                      ? 'Timer paused while walking between bedside stations'
+                      : 'Time remaining (pauses automatically while walking)'
+                  }
                 >
-                  {formatClock(remainingSec)}
+                  {isNurseWalking && <Pause size={12} strokeWidth={2.6} color="#e8b04b" />}
+                  <span>{formatClock(remainingSec)}</span>
+                  {isNurseWalking && !isPhone && (
+                    <span
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        letterSpacing: '0.04em',
+                        color: '#e8b04b',
+                        fontFamily: 'inherit',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      Paused
+                    </span>
+                  )}
                 </div>
 
                 {/* Outlined Save & Exit / Escalate button (Figma 36:19) */}
