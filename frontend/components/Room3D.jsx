@@ -1228,6 +1228,10 @@ const HotspotContext = React.createContext({
   onHover: null,
 });
 
+const Z_HOTSPOT_BASE = [20, 0];
+const Z_HOTSPOT_EMOTE = [22, 0];
+const Z_HOTSPOT_TOP = [45, 0];
+
 function TutorialPinTooltip({ stationId, visible }) {
   if (!visible) return null;
   const guide = TUTORIAL_STATION_GUIDES[stationId];
@@ -1323,7 +1327,7 @@ function InteractiveHotspot({
 
   return (
     <group position={position}>
-      <Html center zIndexRange={[hovered && ctx.tutorialMode ? 45 : 20, 0]}>
+      <Html center zIndexRange={hovered && ctx.tutorialMode ? Z_HOTSPOT_TOP : Z_HOTSPOT_BASE}>
         <div style={{ position: 'relative', display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
           <TutorialPinTooltip stationId={objConfig.id} visible={ctx.tutorialMode && hovered} />
           <button
@@ -1347,10 +1351,8 @@ function InteractiveHotspot({
               gap: '5px',
               background: 'transparent',
               border: 'none',
-              padding: 0,
+              padding: '2px',
               cursor: 'pointer',
-              transform: hovered || isSelected || isTutorialSpotlit ? 'scale(1.10)' : 'scale(1)',
-              transition: 'transform 0.15s ease',
               fontFamily: 'inherit',
             }}
           >
@@ -1369,6 +1371,9 @@ function InteractiveHotspot({
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                transform: hovered || isSelected || isTutorialSpotlit ? 'scale(1.10)' : 'scale(1)',
+                transition: 'transform 0.15s ease',
+                pointerEvents: 'none',
               }}
             >
               <span
@@ -1564,7 +1569,7 @@ function InteractiveBedSideRail({ side, isUp, geometry, baseMaterial, frozen, on
 
         {/* Dedicated spoiler-free Side Rail Marker Pin */}
         {!frozen && (
-          <Html position={[sideSign * 0.58, 1.18, 0.05]} center zIndexRange={[hovered && ctx.tutorialMode ? 45 : 20, 0]}>
+          <Html position={[sideSign * 0.58, 1.18, 0.05]} center zIndexRange={hovered && ctx.tutorialMode ? Z_HOTSPOT_TOP : Z_HOTSPOT_BASE}>
             <div style={{ position: 'relative', display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
               <TutorialPinTooltip stationId="side_rail" visible={ctx.tutorialMode && hovered} />
               <button
@@ -1579,60 +1584,67 @@ function InteractiveBedSideRail({ side, isUp, geometry, baseMaterial, frozen, on
                   if (ctx.tutorialMode) ctx.onHover?.(null);
                 }}
                 style={{
+                  position: 'relative',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                gap: '4px',
-                background: 'transparent',
-                border: 'none',
-                padding: 0,
-                cursor: 'pointer',
-                transform: hovered ? 'scale(1.1)' : 'scale(1)',
-                transition: 'transform 0.15s ease',
-                fontFamily: 'inherit',
-              }}
-            >
-              <span
-                style={{
-                  width: '30px',
-                  height: '30px',
-                  borderRadius: '50%',
-                  background: isUp
-                    ? 'rgba(78, 138, 114, 0.18)'
-                    : 'rgba(111, 209, 169, 0.16)',
-                  border: `2px solid ${isUp ? '#4e8a72' : '#6fd1a9'}`,
-                  boxShadow: '0 0 0 3px rgba(111, 209, 169, 0.10), 0 6px 16px rgba(10, 19, 16, 0.4)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
+                  gap: '4px',
+                  background: 'transparent',
+                  border: 'none',
+                  padding: '2px',
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
                 }}
               >
                 <span
                   style={{
-                    width: '7px',
-                    height: '7px',
+                    width: '30px',
+                    height: '30px',
                     borderRadius: '50%',
-                    background: isUp ? '#4e8a72' : '#6fd1a9',
-                  }}
-                />
-              </span>
-              {hovered && (
-                <span
-                  style={{
-                    padding: '3px 10px',
-                    borderRadius: '999px',
-                    background: 'rgba(10, 19, 16, 0.92)',
-                    border: '1px solid #6fd1a9',
-                    color: '#eaf2ee',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    whiteSpace: 'nowrap',
-                    boxShadow: '0 6px 16px rgba(0,0,0,0.4)',
+                    background: isUp
+                      ? 'rgba(78, 138, 114, 0.18)'
+                      : 'rgba(111, 209, 169, 0.16)',
+                    border: `2px solid ${isUp ? '#4e8a72' : '#6fd1a9'}`,
+                    boxShadow: '0 0 0 3px rgba(111, 209, 169, 0.10), 0 6px 16px rgba(10, 19, 16, 0.4)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transform: hovered ? 'scale(1.1)' : 'scale(1)',
+                    transition: 'transform 0.15s ease',
+                    pointerEvents: 'none',
                   }}
                 >
-                  Side Rail
+                  <span
+                    style={{
+                      width: '7px',
+                      height: '7px',
+                      borderRadius: '50%',
+                      background: isUp ? '#4e8a72' : '#6fd1a9',
+                    }}
+                  />
                 </span>
-              )}
+                {hovered && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 3px)',
+                      left: '50%',
+                      transform: 'translateX(-50%)',
+                      padding: '3px 10px',
+                      borderRadius: '999px',
+                      background: 'rgba(10, 19, 16, 0.92)',
+                      border: '1px solid #6fd1a9',
+                      color: '#eaf2ee',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                      boxShadow: '0 6px 16px rgba(0,0,0,0.4)',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    Side Rail
+                  </span>
+                )}
               </button>
             </div>
           </Html>
@@ -3021,7 +3033,7 @@ function SurgicalDrainsAndDressing3D({
 
   return (
     <group position={[0, 1.53 + elevY, -0.14]}>
-      <Html center zIndexRange={[hovered && ctx.tutorialMode ? 45 : 22, 0]}>
+      <Html center zIndexRange={hovered && ctx.tutorialMode ? Z_HOTSPOT_TOP : Z_HOTSPOT_EMOTE}>
         <style>{`
           @keyframes studyaiEmoteFloat {
             0%, 100% { transform: translateY(0px); }

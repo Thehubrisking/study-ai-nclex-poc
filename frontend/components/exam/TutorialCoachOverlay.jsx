@@ -223,7 +223,9 @@ export function TutorialCoachOverlay({
           ? progress.acted
           : true;
 
-  // Resolve active hover info (either from hovering a 3D pin or hovering a HUD zone)
+  // Resolve active hover info (either from hovering a 3D pin or hovering a HUD zone).
+  // On Step 1 (stepIndex === 0), ALWAYS fall back to selectedChip on both desktop and touch so the
+  // inline explainer slot stays permanently mounted at a fixed height (0px vertical layout shift -> 0 hover flicker!).
   let liveHoverCard = null;
   if (hoveredTarget) {
     if (hoveredTarget.startsWith('hud:')) {
@@ -233,10 +235,13 @@ export function TutorialCoachOverlay({
       const g = TUTORIAL_STATION_GUIDES[hoveredTarget];
       liveHoverCard = { title: `${g.title} · ${g.badge}`, body: g.hoverTip };
     }
-  } else if (isTouch && stepIndex === 0 && TUTORIAL_STATION_GUIDES[selectedChip]) {
-    const g = TUTORIAL_STATION_GUIDES[selectedChip];
-    liveHoverCard = { title: `${g.title} · ${g.badge}`, body: g.hoverTip };
   }
+  const stepOneFallbackGuide = TUTORIAL_STATION_GUIDES[selectedChip] || TUTORIAL_STATION_GUIDES.bedside_monitor;
+  const stepOneExplainer =
+    liveHoverCard || {
+      title: `${stepOneFallbackGuide.title} · ${stepOneFallbackGuide.badge}`,
+      body: stepOneFallbackGuide.hoverTip,
+    };
 
   // On phones, if a station bottom-sheet drawer is open, auto-slim so both don't crowd the viewport
   const compactPhoneBar = isPhone && (mobileCollapsed || hasOpenDrawer);
@@ -322,7 +327,7 @@ export function TutorialCoachOverlay({
         </div>
       )}
 
-      {/* Main Floating Guided Tutorial Coach Card */}
+      {/* Main Floating Guided Tutorial Coach Card (no backdrop-filter over active WebGL canvas -> zero GPU compositor flicker) */}
       <aside
         aria-label="Interactive simulation tutorial"
         style={
@@ -333,13 +338,7 @@ export function TutorialCoachOverlay({
                 left: '10px',
                 right: '10px',
                 zIndex: 43,
-                borderRadius: '18px',
-                background: 'rgba(10, 20, 16, 0.96)',
-                border: '1.5px solid #6fd1a9',
-                boxShadow: '0 16px 40px rgba(0, 0, 0, 0.52)',
                 color: '#eaf2ee',
-                backdropFilter: 'blur(10px)',
-                overflow: 'hidden',
               }
             : {
                 position: 'fixed',
@@ -347,17 +346,48 @@ export function TutorialCoachOverlay({
                 bottom: '112px',
                 width: 'min(404px, calc(100vw - 40px))',
                 zIndex: 43,
-                borderRadius: '20px',
-                background: 'rgba(10, 20, 16, 0.96)',
-                border: '1.5px solid rgba(111, 209, 169, 0.72)',
-                boxShadow:
-                  '0 20px 48px rgba(0, 0, 0, 0.55), 0 0 0 4px rgba(111, 209, 169, 0.10)',
                 color: '#eaf2ee',
-                backdropFilter: 'blur(12px)',
-                overflow: 'hidden',
               }
         }
       >
+        {/* On Steps 2–4, render live hover tips in an out-of-flow callout above the card (pointerEvents: none) so the card height NEVER shifts by even 1px */}
+        {!compactPhoneBar && stepIndex > 0 && liveHoverCard && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 'calc(100% + 10px)',
+              left: 0,
+              right: 0,
+              padding: '9px 13px',
+              borderRadius: '14px',
+              background: 'rgba(12, 26, 20, 0.98)',
+              border: '1.5px solid rgba(205, 232, 162, 0.52)',
+              boxShadow: '0 14px 32px rgba(0, 0, 0, 0.5)',
+              pointerEvents: 'none',
+            }}
+          >
+            <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#cde8a2' }}>
+              {liveHoverCard.title}
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#dcebe4', lineHeight: 1.42, marginTop: '2px' }}>
+              {liveHoverCard.body}
+            </div>
+          </div>
+        )}
+
+        <div
+          style={{
+            borderRadius: isPhone ? '18px' : '20px',
+            background: 'rgba(10, 20, 16, 0.98)',
+            border: isPhone
+              ? '1.5px solid #6fd1a9'
+              : '1.5px solid rgba(111, 209, 169, 0.72)',
+            boxShadow: isPhone
+              ? '0 16px 40px rgba(0, 0, 0, 0.52)'
+              : '0 20px 48px rgba(0, 0, 0, 0.55), 0 0 0 4px rgba(111, 209, 169, 0.10)',
+            overflow: 'hidden',
+          }}
+        >
         {/* Top Header Strip: Step Progress + Skip Button */}
         <div
           style={{
@@ -540,12 +570,16 @@ export function TutorialCoachOverlay({
                   ['wall_oxygen', 'Wall O₂'],
                   ['iv_pump', 'IV Pump'],
                 ].map(([id, label]) => {
-                  const active = hoveredTarget === id || (isTouch && selectedChip === id);
+                  const active =
+                    hoveredTarget === id || (!hoveredTarget && selectedChip === id);
                   return (
                     <button
                       key={id}
                       type="button"
-                      onMouseEnter={() => onSelectPreviewStation?.(id)}
+                      onMouseEnter={() => {
+                        setSelectedChip(id);
+                        onSelectPreviewStation?.(id);
+                      }}
                       onMouseLeave={() => onSelectPreviewStation?.(null)}
                       onClick={() => {
                         setSelectedChip(id);
@@ -620,30 +654,56 @@ export function TutorialCoachOverlay({
               </div>
             )}
 
-            {/* Live Hover Explainer Box (updates dynamically as cursor hovers 3D pins or HUD!) */}
-            {liveHoverCard && (
+            {/* Fixed-Height Explainer Box on Step 1 (permanently mounted -> 0px vertical shift on hover!) */}
+            {stepIndex === 0 && (
               <div
                 style={{
                   marginTop: '11px',
+                  height: '72px',
                   padding: '9px 12px',
                   borderRadius: '12px',
-                  background: 'rgba(20, 48, 37, 0.72)',
+                  background: 'rgba(20, 48, 37, 0.76)',
                   border: '1px solid rgba(205, 232, 162, 0.42)',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'center',
                 }}
               >
-                <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#cde8a2' }}>
-                  {liveHoverCard.title}
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 800,
+                    color: '#cde8a2',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {stepOneExplainer.title}
                 </div>
-                <div style={{ fontSize: '11.5px', color: '#dcebe4', lineHeight: 1.42, marginTop: '2px' }}>
-                  {liveHoverCard.body}
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    color: '#dcebe4',
+                    lineHeight: 1.4,
+                    marginTop: '2px',
+                    display: '-webkit-box',
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {stepOneExplainer.body}
                 </div>
               </div>
             )}
 
-            {/* Hands-on Try-It Check Pill */}
+            {/* Hands-on Try-It Check Pill (fixed minHeight so completion copy swap never shifts layout) */}
             <div
               style={{
                 marginTop: '11px',
+                minHeight: '36px',
                 padding: '7px 11px',
                 borderRadius: '10px',
                 background: stepCompleted ? 'rgba(111, 209, 169, 0.14)' : 'rgba(255, 255, 255, 0.04)',
@@ -752,6 +812,7 @@ export function TutorialCoachOverlay({
             </div>
           </div>
         )}
+        </div>
       </aside>
     </>
   );

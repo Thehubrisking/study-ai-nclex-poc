@@ -769,7 +769,7 @@ export default function StudyAiExamPage() {
 
   const handleTutorialHover = useCallback((targetId) => {
     if (Date.now() - tutorialEnteredAtRef.current < 480) return;
-    setTutorialHoveredTarget(targetId);
+    setTutorialHoveredTarget((prev) => (prev === targetId ? prev : targetId));
     if (targetId) {
       setTutorialProgress((prev) => (prev.hovered ? prev : { ...prev, hovered: true }));
     }
